@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isImageFile() {
+      return request.resource.contentType != null
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Foto profil pengguna (maksimal 2 MB, hanya pemilik yang boleh upload/hapus)
+    match /avatars/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.auth.uid == uid
+        && isImageFile()
+        && request.resource.size <= 2 * 1024 * 1024;
+      allow delete: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Foto destinasi wisata (maksimal 5 MB, hanya admin)
+    match /destinations/{destinationId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin()
+        && isImageFile()
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Foto kategori wisata (maksimal 3 MB, hanya admin)
+    match /categories/{categoryId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin()
+        && isImageFile()
+        && request.resource.size <= 3 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Default deny untuk path lain
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

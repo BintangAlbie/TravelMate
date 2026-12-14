@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "118184479042",
+    "project_id": "mobileapp-f1523",
+    "storage_bucket": "mobileapp-f1523.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:118184479042:android:6a50385547078c6cae60db",
+        "android_client_info": {
+          "package_name": "com.example.uas"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCPI5ZWYlozqt32jBGWITC1JXeWnB3Zsv4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

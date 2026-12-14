@@ -1,0 +1,442 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Helper Functions (3 Role: user, mitra, admin)
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userDocExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && userDocExists(request.auth.uid)
+        && currentUserData().role == 'admin';
+    }
+
+    function isApprovedMitra() {
+      return isSignedIn()
+        && userDocExists(request.auth.uid)
+        && currentUserData().role == 'mitra'
+        && currentUserData().get('mitraStatus', '') == 'approved';
+    }
+
+    function isValidLatitude(val) {
+      return val is number && val >= -90 && val <= 90;
+    }
+
+    function isValidLongitude(val) {
+      return val is number && val >= -180 && val <= 180;
+    }
+
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    function isPositiveNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isValidTripStatus(status) {
+      return status in ['draft', 'planned', 'ongoing', 'completed', 'cancelled'];
+    }
+
+    function isValidDestinationStatus(status) {
+      return status in ['published', 'draft', 'archived'];
+    }
+
+    function isValidBudgetCategory(category) {
+      return category in [
+        'transportasi',
+        'penginapan',
+        'tiket_wisata',
+        'makanan',
+        'belanja',
+        'biaya_tambahan'
+      ];
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. users & subcollection favorites
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      // Pemilik & Admin dapat membaca profil; user login boleh membaca ringkasan Mitra terverifikasi untuk transaksi booking.
+      allow read: if isOwner(uid) || isAdmin() || (
+        isSignedIn() && resource.data.role == 'mitra'
+      );
+
+      // Registrasi mandiri hanya boleh memilih 'user' atau 'mitra' (DILARANG keras 'admin').
+      // Jika mendaftar sebagai 'mitra', wajib status 'pending' & melampirkan foto bukti kepemilikan.
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.get('balance', 0) == 0
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.email is string
+        && request.resource.data.email.size() > 0
+        && (
+          request.resource.data.role == 'user'
+          || (
+            request.resource.data.role == 'mitra'
+            && request.resource.data.get('mitraStatus', '') == 'pending'
+            && request.resource.data.get('mitraBusinessName', '') is string
+            && request.resource.data.get('mitraBusinessName', '').size() > 0
+            && request.resource.data.get('mitraProofBase64', '') is string
+            && request.resource.data.get('mitraProofBase64', '').size() > 100
+          )
+        );
+
+      // Aturan Update Profil & Saldo:
+      // 1) Pemilik: dilarang mengubah uid/role, dilarang meng-ACC mitraStatus sendiri,
+      //    dan dilarang menaikkan saldo sendiri (hanya tetap atau berkurang saat bayar/withdraw).
+      // 2) Pembayaran Booking dari Wisatawan lain ke Mitra terverifikasi: hanya boleh menambah balance mitra.
+      // 3) Admin: dapat memverifikasi mitraStatus, role, dan menambah saldo saat ACC Top-Up / refund Withdraw.
+      allow update: if (
+          isOwner(uid)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role == resource.data.role
+          && (
+            request.resource.data.get('mitraStatus', '') == resource.data.get('mitraStatus', '')
+            || (
+              resource.data.get('mitraStatus', '') == 'rejected'
+              && request.resource.data.get('mitraStatus', '') == 'pending'
+            )
+          )
+          && request.resource.data.get('balance', 0) is number
+          && request.resource.data.get('balance', 0) >= 0
+          && request.resource.data.get('balance', 0) <= resource.data.get('balance', 0)
+        ) || (
+          isSignedIn()
+          && !isOwner(uid)
+          && resource.data.role == 'mitra'
+          && resource.data.get('mitraStatus', '') == 'approved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance', 'updatedAt'])
+          && request.resource.data.get('balance', 0) is number
+          && request.resource.data.get('balance', 0) > resource.data.get('balance', 0)
+        ) || (
+          isAdmin()
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role in ['user', 'mitra', 'admin']
+          && request.resource.data.get('balance', 0) is number
+          && request.resource.data.get('balance', 0) >= 0
+        );
+
+      allow delete: if isAdmin();
+
+      // Subcollection favorites: users/{uid}/favorites/{destinationId}
+      match /favorites/{destinationId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.destinationId == destinationId;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. categories
+    // -------------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. destinations
+    // -------------------------------------------------------------------------
+    match /destinations/{destinationId} {
+      // User melihat destinasi 'published'; Mitra melihat miliknya; Admin melihat semua.
+      allow read: if isSignedIn() && (
+        resource.data.status == 'published'
+        || resource.data.get('ownerId', '') == request.auth.uid
+        || isAdmin()
+      );
+
+      // Admin dapat membuat destinasi langsung; Mitra terverifikasi membuat destinasi berstatus 'draft' (menunggu ACC Admin).
+      allow create: if (
+          isAdmin()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.categoryId is string
+          && isValidLatitude(request.resource.data.latitude)
+          && isValidLongitude(request.resource.data.longitude)
+          && isNonNegativeNumber(request.resource.data.ticketPrice)
+          && isValidDestinationStatus(request.resource.data.status)
+        ) || (
+          isApprovedMitra()
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.status == 'draft'
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.categoryId is string
+          && isValidLatitude(request.resource.data.latitude)
+          && isValidLongitude(request.resource.data.longitude)
+          && isNonNegativeNumber(request.resource.data.ticketPrice)
+        );
+
+      // Admin bebas update/publikasi; Mitra hanya boleh edit destinasi miliknya tanpa mengubah status publikasi sendiri.
+      allow update: if (
+          isAdmin()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && isValidLatitude(request.resource.data.latitude)
+          && isValidLongitude(request.resource.data.longitude)
+          && isNonNegativeNumber(request.resource.data.ticketPrice)
+          && isValidDestinationStatus(request.resource.data.status)
+        ) || (
+          isApprovedMitra()
+          && resource.data.get('ownerId', '') == request.auth.uid
+          && request.resource.data.get('ownerId', '') == resource.data.get('ownerId', '')
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && isValidLatitude(request.resource.data.latitude)
+          && isValidLongitude(request.resource.data.longitude)
+          && isNonNegativeNumber(request.resource.data.ticketPrice)
+        );
+
+      allow delete: if isAdmin() || (
+        isApprovedMitra() && resource.data.get('ownerId', '') == request.auth.uid
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. trips & subcollection destinations (itinerary)
+    // -------------------------------------------------------------------------
+    match /trips/{tripId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.tripName is string
+        && request.resource.data.tripName.size() > 0
+        && request.resource.data.participantCount is int
+        && request.resource.data.participantCount > 0
+        && isNonNegativeNumber(request.resource.data.budget)
+        && isValidTripStatus(request.resource.data.status)
+        && request.resource.data.startDate is timestamp
+        && request.resource.data.endDate is timestamp
+        && request.resource.data.endDate >= request.resource.data.startDate;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.tripName is string
+        && request.resource.data.tripName.size() > 0
+        && request.resource.data.participantCount is int
+        && request.resource.data.participantCount > 0
+        && isNonNegativeNumber(request.resource.data.budget)
+        && isValidTripStatus(request.resource.data.status)
+        && request.resource.data.startDate is timestamp
+        && request.resource.data.endDate is timestamp
+        && request.resource.data.endDate >= request.resource.data.startDate;
+
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      match /destinations/{tripDestinationId} {
+        function isTripOwner() {
+          return isSignedIn()
+            && get(/databases/$(database)/documents/trips/$(tripId)).data.userId == request.auth.uid;
+        }
+
+        allow read: if isTripOwner() || isAdmin();
+        allow create, update: if isTripOwner()
+          && request.resource.data.destinationId is string
+          && request.resource.data.visitOrder is int
+          && request.resource.data.visitOrder >= 1;
+        allow delete: if isTripOwner() || isAdmin();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. budgets
+    // -------------------------------------------------------------------------
+    match /budgets/{budgetId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.tripId is string
+        && get(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.userId == request.auth.uid
+        && isValidBudgetCategory(request.resource.data.category)
+        && isNonNegativeNumber(request.resource.data.estimatedAmount)
+        && isNonNegativeNumber(request.resource.data.actualAmount);
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.tripId == resource.data.tripId
+        && isValidBudgetCategory(request.resource.data.category)
+        && isNonNegativeNumber(request.resource.data.estimatedAmount)
+        && isNonNegativeNumber(request.resource.data.actualAmount);
+
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. expenses
+    // -------------------------------------------------------------------------
+    match /expenses/{expenseId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.tripId is string
+        && get(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.userId == request.auth.uid
+        && isValidBudgetCategory(request.resource.data.category)
+        && isPositiveNumber(request.resource.data.amount)
+        && request.resource.data.expenseDate is timestamp;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.tripId == resource.data.tripId
+        && isValidBudgetCategory(request.resource.data.category)
+        && isPositiveNumber(request.resource.data.amount)
+        && request.resource.data.expenseDate is timestamp;
+
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. reviews
+    // -------------------------------------------------------------------------
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.destinationId is string
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.destinationId == resource.data.destinationId
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. topup_requests (Pengajuan Top-Up Saldo User + Bukti Transfer)
+    // -------------------------------------------------------------------------
+    match /topup_requests/{requestId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 10000
+        && request.resource.data.paymentMethod in ['qris', 'bca', 'bri', 'mandiri', 'bni']
+        && request.resource.data.proofImageBase64 is string
+        && request.resource.data.proofImageBase64.size() > 100;
+
+      allow update: if isAdmin()
+        && resource.data.status == 'pending'
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.amount == resource.data.amount
+        && request.resource.data.status in ['approved', 'rejected'];
+
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. bookings (Pendaftaran / Tiket Online Wisatawan ke Destinasi Mitra)
+    // -------------------------------------------------------------------------
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || resource.data.get('mitraId', '') == request.auth.uid
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.destinationId is string
+        && request.resource.data.visitorCount is int
+        && request.resource.data.visitorCount > 0
+        && isNonNegativeNumber(request.resource.data.totalPrice)
+        && request.resource.data.status == 'confirmed';
+
+      // Mitra pemilik destinasi boleh mengubah status menjadi 'checked_in'; Admin boleh kelola.
+      allow update: if (
+          isApprovedMitra()
+          && resource.data.get('mitraId', '') == request.auth.uid
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.status in ['confirmed', 'checked_in']
+        ) || isAdmin();
+
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. withdraw_requests (Pengajuan Pencairan Saldo Mitra → ACC Admin)
+    // -------------------------------------------------------------------------
+    match /withdraw_requests/{withdrawId} {
+      allow read: if isSignedIn() && (
+        resource.data.mitraId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isApprovedMitra()
+        && request.resource.data.mitraId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 20000
+        && request.resource.data.bankName is string
+        && request.resource.data.bankName.size() > 0
+        && request.resource.data.accountNumber is string
+        && request.resource.data.accountNumber.size() >= 5;
+
+      allow update: if isAdmin()
+        && resource.data.status == 'pending'
+        && request.resource.data.mitraId == resource.data.mitraId
+        && request.resource.data.amount == resource.data.amount
+        && request.resource.data.status in ['approved', 'rejected'];
+
+      allow delete: if isAdmin();
+    }
+
+    // Default deny untuk semua path lain.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
