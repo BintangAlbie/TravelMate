@@ -1,12 +1,13 @@
 import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/sc3_calculator.dart';
 import '../../../data/models/destination_model.dart';
+import '../../../data/services/location_service.dart';
 import '../../../shared/widgets/app_modal_sheet.dart';
+import '../../../shared/widgets/destination_image.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../theme/app_theme.dart';
 import '../../destination/screens/destination_detail_screen.dart';
@@ -29,32 +30,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Future<void> _fetchUserLocationForDistanceSort() async {
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        GlassToast.show(
-          context,
-          message: 'Izin lokasi ditolak, jarak terdekat memakai posisi default.',
-          type: GlassToastType.warning,
-        );
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
-      context
-          .read<DestinationProvider>()
-          .setUserCoordinates(pos.latitude, pos.longitude);
-      GlassToast.show(
-        context,
-        message: 'Lokasi GPS diperbarui untuk menghitung jarak terdekat.',
-        type: GlassToastType.success,
-      );
-    } catch (_) {}
+    final result = await LocationService.getCurrentLocation();
+    if (!mounted) return;
+
+    if (!result.isSuccess) {
+      await LocationService.showFailureFeedback(context, result);
+      return;
+    }
+
+    final pos = result.position!;
+    context
+        .read<DestinationProvider>()
+        .setUserCoordinates(pos.latitude, pos.longitude);
+    GlassToast.show(
+      context,
+      message: result.isCachedFallback
+          ? 'Jarak dihitung menggunakan lokasi terakhir perangkat.'
+          : 'Lokasi GPS diperbarui untuk menghitung jarak terdekat.',
+      type: GlassToastType.success,
+    );
   }
 
   void _openFilterSheet() {
@@ -323,31 +317,20 @@ class _DestinationListCard extends StatelessWidget {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: destination.coverImage != null
-                  ? Image.network(
-                      destination.coverImage!,
-                      width: 76,
-                      height: 76,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 76,
-                        height: 76,
-                        color: palette.surfaceMuted,
-                        child: Icon(
-                          CupertinoIcons.photo,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    )
-                  : Container(
-                      width: 76,
-                      height: 76,
-                      color: palette.surfaceMuted,
-                      child: Icon(
-                        CupertinoIcons.map_pin_ellipse,
-                        color: palette.accent,
-                      ),
-                    ),
+              child: DestinationImage(
+                source: destination.coverImage,
+                width: 76,
+                height: 76,
+                fallback: Container(
+                  width: 76,
+                  height: 76,
+                  color: palette.surfaceMuted,
+                  child: Icon(
+                    CupertinoIcons.map_pin_ellipse,
+                    color: palette.accent,
+                  ),
+                ),
+              ),
             ),
             const SizedBox(width: AppSpace.sm),
             Expanded(

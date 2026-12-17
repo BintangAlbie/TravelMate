@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +9,7 @@ import '../../../core/utils/sc3_calculator.dart';
 import '../../../data/models/api_models.dart';
 import '../../../data/models/destination_model.dart';
 import '../../../data/services/geocoding_service.dart';
+import '../../../data/services/location_service.dart';
 import '../../../data/services/route_service.dart';
 import '../../../shared/widgets/status_badge.dart';
 import '../../../theme/app_theme.dart';
@@ -58,6 +58,7 @@ class _TripSimulatorScreenState extends State<TripSimulatorScreen> {
   bool _isRoundTrip = true;
   bool _loadingRoad = false;
   bool _searchingOrigin = false;
+  bool _locatingGps = false;
   RouteResultModel? _osrmResult;
   List<GeocodingResultModel> _originSuggestions = const [];
 
@@ -95,43 +96,33 @@ class _TripSimulatorScreenState extends State<TripSimulatorScreen> {
   }
 
   Future<void> _useGpsOrigin() async {
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        GlassToast.show(
-          context,
-          message: 'Izin GPS ditolak. Kamu bisa mencari kota asal lewat kolom pencarian.',
-          type: GlassToastType.warning,
-        );
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
-      setState(() {
-        _originLat = pos.latitude;
-        _originLon = pos.longitude;
-        _originLabel =
-            'Lokasi GPS Saya (${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)})';
-        _osrmResult = null;
-      });
-      GlassToast.show(
-        context,
-        message: 'Titik awal diperbarui ke lokasi GPS kamu.',
-        type: GlassToastType.success,
-      );
-    } catch (_) {
-      if (!mounted) return;
-      GlassToast.show(
-        context,
-        message: 'Gagal membaca GPS perangkat.',
-        type: GlassToastType.error,
-      );
+    if (_locatingGps) return;
+    setState(() => _locatingGps = true);
+
+    final result = await LocationService.getCurrentLocation();
+    if (!mounted) return;
+    setState(() => _locatingGps = false);
+
+    if (!result.isSuccess) {
+      await LocationService.showFailureFeedback(context, result);
+      return;
     }
+
+    final pos = result.position!;
+    setState(() {
+      _originLat = pos.latitude;
+      _originLon = pos.longitude;
+      _originLabel =
+          'Lokasi GPS Saya (${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)})';
+      _osrmResult = null;
+    });
+    GlassToast.show(
+      context,
+      message: result.isCachedFallback
+          ? 'Titik awal memakai lokasi terakhir perangkat.'
+          : 'Titik awal diperbarui ke lokasi GPS kamu.',
+      type: GlassToastType.success,
+    );
   }
 
   Future<void> _searchOriginCity() async {
@@ -303,8 +294,10 @@ class _TripSimulatorScreenState extends State<TripSimulatorScreen> {
         ),
         actions: [
           GlassIconButton(
-            icon: Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
-            onPressed: _useGpsOrigin,
+            icon: _locatingGps
+                ? const CupertinoActivityIndicator(radius: 9)
+                : Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
+            onPressed: _locatingGps ? null : _useGpsOrigin,
           ),
         ],
       ),

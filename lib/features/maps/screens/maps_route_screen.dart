@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +10,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/sc3_calculator.dart';
 import '../../../data/models/api_models.dart';
 import '../../../data/services/geocoding_service.dart';
+import '../../../data/services/location_service.dart';
 import '../../../data/services/route_service.dart';
 import '../../../theme/app_theme.dart';
 import '../../explore/providers/destination_provider.dart';
@@ -51,6 +51,7 @@ class _MapsRouteScreenState extends State<MapsRouteScreen> {
   RouteResultModel? _osrmRoute;
   bool _loadingRoute = false;
   bool _searching = false;
+  bool _locatingGps = false;
   String? _routeError;
 
   @override
@@ -134,42 +135,37 @@ class _MapsRouteScreenState extends State<MapsRouteScreen> {
   }
 
   Future<void> _setStartToUserLocation() async {
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        GlassToast.show(
-          context,
-          message: 'Izin lokasi diperlukan untuk memakai GPS sebagai titik awal.',
-          type: GlassToastType.warning,
-        );
-        return;
-      }
+    if (_locatingGps) return;
+    setState(() => _locatingGps = true);
 
-      final pos = await Geolocator.getCurrentPosition();
-      final point = LatLng(pos.latitude, pos.longitude);
-      setState(() {
-        final gpsWaypoint = MapWaypoint(label: 'Lokasi Saya (GPS)', point: point);
-        if (_waypoints.isEmpty) {
-          _waypoints.add(gpsWaypoint);
-        } else {
-          _waypoints[0] = gpsWaypoint;
-        }
-      });
-      _mapController.move(point, 11);
-      await _calculateRoute();
-    } catch (_) {
-      if (!mounted) return;
-      GlassToast.show(
-        context,
-        message: 'Gagal membaca koordinat GPS perangkat.',
-        type: GlassToastType.error,
-      );
+    final result = await LocationService.getCurrentLocation();
+    if (!mounted) return;
+    setState(() => _locatingGps = false);
+
+    if (!result.isSuccess) {
+      await LocationService.showFailureFeedback(context, result);
+      return;
     }
+
+    final pos = result.position!;
+    final point = LatLng(pos.latitude, pos.longitude);
+    setState(() {
+      final gpsWaypoint = MapWaypoint(label: 'Lokasi Saya (GPS)', point: point);
+      if (_waypoints.isEmpty) {
+        _waypoints.add(gpsWaypoint);
+      } else {
+        _waypoints[0] = gpsWaypoint;
+      }
+    });
+    _mapController.move(point, 12);
+    GlassToast.show(
+      context,
+      message: result.isCachedFallback
+          ? 'Titik awal memakai lokasi terakhir perangkat.'
+          : 'Titik awal diperbarui ke lokasi GPS kamu.',
+      type: GlassToastType.success,
+    );
+    await _calculateRoute();
   }
 
   Future<void> _searchPlace() async {
@@ -230,8 +226,10 @@ class _MapsRouteScreenState extends State<MapsRouteScreen> {
         ),
         actions: [
           GlassIconButton(
-            icon: Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
-            onPressed: _setStartToUserLocation,
+            icon: _locatingGps
+                ? const CupertinoActivityIndicator(radius: 9)
+                : Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
+            onPressed: _locatingGps ? null : _setStartToUserLocation,
           ),
           GlassIconButton(
             icon: Icon(CupertinoIcons.refresh, color: palette.textPrimary),

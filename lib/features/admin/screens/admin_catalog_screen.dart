@@ -8,8 +8,8 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
 import '../../../data/models/category_model.dart';
 import '../../../data/models/destination_model.dart';
-import '../../../data/services/geocoding_service.dart';
 import '../../../shared/widgets/app_modal_sheet.dart';
+import '../../../shared/widgets/destination_form_sheet.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_badge.dart';
 import '../../../theme/app_theme.dart';
@@ -23,7 +23,6 @@ class AdminCatalogScreen extends StatefulWidget {
 }
 
 class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
-  final _geocodingService = GeocodingService();
   int _tab = 0;
 
   void _openCategorySheet({CategoryModel? editing}) {
@@ -115,303 +114,43 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
 
   void _openDestinationSheet({DestinationModel? editing}) {
     final provider = context.read<DestinationProvider>();
-    final categories = provider.categories;
-    final nameCtrl = TextEditingController(text: editing?.name ?? '');
-    final descCtrl = TextEditingController(text: editing?.description ?? '');
-    final addrCtrl = TextEditingController(text: editing?.address ?? '');
-    final latCtrl = TextEditingController(
-      text: editing != null ? editing.latitude.toString() : '-6.9025',
-    );
-    final lonCtrl = TextEditingController(
-      text: editing != null ? editing.longitude.toString() : '107.6188',
-    );
-    final priceCtrl = TextEditingController(
-      text: editing != null ? editing.ticketPrice.toStringAsFixed(0) : '25000',
-    );
-    final hoursCtrl = TextEditingController(
-      text: editing?.openingHours ?? '08:00 - 17:00',
-    );
-    final facilitiesCtrl = TextEditingController(
-      text: editing?.facilities.join(', ') ?? 'Parkir, Toilet, Mushola',
-    );
-    final imageUrlCtrl = TextEditingController(
-      text: editing?.coverImage ?? '',
-    );
-
-    var selectedCategoryId = editing?.categoryId ??
-        (categories.isNotEmpty ? categories.first.id : 'umum');
-    var status = editing?.status ?? DestinationStatus.published;
-    var lookingUpCoord = false;
-
-    showAppModalSheet<void>(
+    showDestinationFormSheet(
       context: context,
-      isFullSheet: true,
-      builder: (sheetCtx) {
-        final palette = AppPalette.ofContext(sheetCtx).asAdmin();
-        return StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AppModalHeader(
-                title: editing == null
-                    ? 'Tambah Destinasi Wisata'
-                    : 'Edit Destinasi',
-              ),
-              const SizedBox(height: AppSpace.sm),
-              if (categories.isNotEmpty) ...[
-                Text(
-                  'Kategori',
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final c in categories)
-                      GlassToggle.button(
-                        value: selectedCategoryId == c.id,
-                        surfaceStyle: GlassSurfaceStyle.solid,
-                        label: c.name,
-                        activeColor: palette.accent,
-                        onChanged: (_) =>
-                            setModalState(() => selectedCategoryId = c.id),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: AppSpace.sm),
-              ],
-              GlassTextField(
-                controller: nameCtrl,
-                placeholder: 'Nama destinasi',
-              ),
-              const SizedBox(height: AppSpace.sm),
-              GlassTextField(
-                controller: descCtrl,
-                placeholder: 'Deskripsi wisata',
-                maxLines: 3,
-              ),
-              const SizedBox(height: AppSpace.sm),
-              Row(
-                children: [
-                  Expanded(
-                    child: GlassTextField(
-                      controller: addrCtrl,
-                      placeholder: 'Alamat lengkap',
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  CupertinoButton(
-                    color: palette.surfaceMuted,
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    padding: const EdgeInsets.all(11),
-                    onPressed: lookingUpCoord
-                        ? null
-                        : () async {
-                            final q = addrCtrl.text.trim().isNotEmpty
-                                ? addrCtrl.text.trim()
-                                : nameCtrl.text.trim();
-                            if (q.length < 3) return;
-                            setModalState(() => lookingUpCoord = true);
-                            try {
-                              final results =
-                                  await _geocodingService.searchLocation(q);
-                              if (results.isNotEmpty) {
-                                latCtrl.text =
-                                    results.first.latitude.toStringAsFixed(5);
-                                lonCtrl.text =
-                                    results.first.longitude.toStringAsFixed(5);
-                              }
-                            } catch (_) {}
-                            if (ctx.mounted) {
-                              setModalState(() => lookingUpCoord = false);
-                            }
-                          },
-                    child: lookingUpCoord
-                        ? const CupertinoActivityIndicator()
-                        : Icon(
-                            CupertinoIcons.location_fill,
-                            size: 18,
-                            color: palette.accent,
-                          ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpace.sm),
-              Row(
-                children: [
-                  Expanded(
-                    child: GlassTextField(
-                      controller: latCtrl,
-                      placeholder: 'Latitude (-90..90)',
-                      keyboardType: const TextInputType.numberWithOptions(
-                        signed: true,
-                        decimal: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GlassTextField(
-                      controller: lonCtrl,
-                      placeholder: 'Longitude (-180..180)',
-                      keyboardType: const TextInputType.numberWithOptions(
-                        signed: true,
-                        decimal: true,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpace.sm),
-              Row(
-                children: [
-                  Expanded(
-                    child: GlassTextField(
-                      controller: priceCtrl,
-                      placeholder: 'Harga tiket (Rp)',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GlassTextField(
-                      controller: hoursCtrl,
-                      placeholder: 'Jam buka',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpace.sm),
-              GlassTextField(
-                controller: facilitiesCtrl,
-                placeholder: 'Fasilitas (pisahkan dengan koma)',
-              ),
-              const SizedBox(height: AppSpace.sm),
-              GlassTextField(
-                controller: imageUrlCtrl,
-                placeholder: 'URL foto (opsional)',
-              ),
-              const SizedBox(height: AppSpace.sm),
-              Text(
-                'Status Publikasi',
-                style: TextStyle(
-                  color: palette.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final s in DestinationStatus.values)
-                    GlassToggle.button(
-                      value: status == s,
-                      surfaceStyle: GlassSurfaceStyle.solid,
-                      label: s.label,
-                      activeColor: palette.accent,
-                      onChanged: (_) => setModalState(() => status = s),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpace.lg),
-              SizedBox(
-                width: double.infinity,
-                child: CupertinoButton(
-                  color: palette.accent,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  onPressed: () async {
-                    dismissKeyboard();
-                    final nameErr = AppValidators.requiredText(
-                      nameCtrl.text,
-                      'Nama destinasi',
-                    );
-                    final latErr = AppValidators.latitude(latCtrl.text);
-                    final lonErr = AppValidators.longitude(lonCtrl.text);
-                    final priceErr = AppValidators.nonNegativeNumber(
-                      priceCtrl.text,
-                      'Harga tiket',
-                    );
-                    final err = nameErr ?? latErr ?? lonErr ?? priceErr;
-                    if (err != null) {
-                      GlassToast.show(
-                        sheetCtx,
-                        message: err,
-                        type: GlassToastType.warning,
-                      );
-                      return;
-                    }
-
-                    final facilities = facilitiesCtrl.text
-                        .split(',')
-                        .map((e) => e.trim())
-                        .where((e) => e.isNotEmpty)
-                        .toList();
-                    final imageUrls = imageUrlCtrl.text.trim().isNotEmpty
-                        ? [imageUrlCtrl.text.trim()]
-                        : const <String>[];
-
-                    try {
-                      if (editing == null) {
-                        await provider.createDestination(
-                          categoryId: selectedCategoryId,
-                          name: nameCtrl.text,
-                          description: descCtrl.text,
-                          address: addrCtrl.text,
-                          latitude: double.parse(latCtrl.text.trim()),
-                          longitude: double.parse(lonCtrl.text.trim()),
-                          ticketPrice: double.parse(priceCtrl.text.trim()),
-                          openingHours: hoursCtrl.text,
-                          imageUrls: imageUrls,
-                          facilities: facilities,
-                          status: status,
-                        );
-                      } else {
-                        await provider.updateDestination(
-                          id: editing.id,
-                          categoryId: selectedCategoryId,
-                          name: nameCtrl.text,
-                          description: descCtrl.text,
-                          address: addrCtrl.text,
-                          latitude: double.parse(latCtrl.text.trim()),
-                          longitude: double.parse(lonCtrl.text.trim()),
-                          ticketPrice: double.parse(priceCtrl.text.trim()),
-                          openingHours: hoursCtrl.text,
-                          imageUrls: imageUrls,
-                          facilities: facilities,
-                          status: status,
-                        );
-                      }
-                      if (!sheetCtx.mounted) return;
-                      Navigator.of(sheetCtx).pop();
-                    } on AppException catch (e) {
-                      if (!sheetCtx.mounted) return;
-                      GlassToast.show(
-                        sheetCtx,
-                        message: e.message,
-                        type: GlassToastType.error,
-                      );
-                    }
-                  },
-                  child: Text(
-                    editing == null ? 'Simpan Destinasi' : 'Perbarui Destinasi',
-                    style: TextStyle(
-                      color: palette.onAccent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
+      categories: provider.categories,
+      editing: editing,
+      isAdmin: true,
+      submitLabel: editing == null ? 'Simpan Destinasi' : 'Perbarui Destinasi',
+      onSubmit: (data) async {
+        if (editing == null) {
+          await provider.createDestination(
+            categoryId: data.categoryId,
+            name: data.name,
+            description: data.description,
+            address: data.address,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            ticketPrice: data.ticketPrice,
+            openingHours: data.openingHours,
+            imageUrls: data.imageUrls,
+            facilities: data.facilities,
+            status: data.status,
+          );
+        } else {
+          await provider.updateDestination(
+            id: editing.id,
+            categoryId: data.categoryId,
+            name: data.name,
+            description: data.description,
+            address: data.address,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            ticketPrice: data.ticketPrice,
+            openingHours: data.openingHours,
+            imageUrls: data.imageUrls,
+            facilities: data.facilities,
+            status: data.status,
+          );
+        }
       },
     );
   }

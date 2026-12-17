@@ -11,6 +11,7 @@ import '../../../data/models/review_model.dart';
 import '../../../data/services/booking_service.dart';
 import '../../../data/services/review_service.dart';
 import '../../../shared/widgets/app_modal_sheet.dart';
+import '../../../shared/widgets/destination_image.dart';
 import '../../../theme/app_theme.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../budget/screens/trip_simulator_screen.dart';
@@ -414,18 +415,15 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
           // Cover Foto / Visual Header
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.card),
-            child: dest.coverImage != null
-                ? Image.network(
-                    dest.coverImage!,
-                    height: 210,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _PlaceholderBanner(
-                      palette: palette,
-                      title: categoryName,
-                    ),
-                  )
-                : _PlaceholderBanner(palette: palette, title: categoryName),
+            child: DestinationImage(
+              source: dest.coverImage,
+              height: 210,
+              width: double.infinity,
+              fallback: _PlaceholderBanner(
+                palette: palette,
+                title: categoryName,
+              ),
+            ),
           ),
           const SizedBox(height: AppSpace.md),
           Row(

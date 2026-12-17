@@ -1,11 +1,11 @@
 import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/api_models.dart';
 import '../../../data/services/geocoding_service.dart';
+import '../../../data/services/location_service.dart';
 import '../../../data/services/weather_service.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../theme/app_theme.dart';
@@ -35,6 +35,7 @@ class _WeatherScreenState extends State<WeatherScreen> {
   List<GeocodingResultModel> _searchResults = const [];
   bool _loading = true;
   bool _searching = false;
+  bool _locatingGps = false;
   String? _error;
   late double _lat;
   late double _lon;
@@ -88,39 +89,27 @@ class _WeatherScreenState extends State<WeatherScreen> {
   }
 
   Future<void> _useCurrentLocation() async {
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        GlassToast.show(
-          context,
-          message: 'Izin lokasi ditolak. Kamu tetap bisa mencari kota manual.',
-          type: GlassToastType.warning,
-        );
-        return;
-      }
+    if (_locatingGps) return;
+    setState(() => _locatingGps = true);
 
-      final pos = await Geolocator.getCurrentPosition();
-      setState(() {
-        _lat = pos.latitude;
-        _lon = pos.longitude;
-        _label =
-            'Lokasi Saya (${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)})';
-        _searchResults = const [];
-      });
-      await _loadWeather(forceRefresh: true);
-    } catch (_) {
-      if (!mounted) return;
-      GlassToast.show(
-        context,
-        message: 'Tidak dapat membaca GPS perangkat saat ini.',
-        type: GlassToastType.error,
-      );
+    final result = await LocationService.getCurrentLocation();
+    if (!mounted) return;
+    setState(() => _locatingGps = false);
+
+    if (!result.isSuccess) {
+      await LocationService.showFailureFeedback(context, result);
+      return;
     }
+
+    final pos = result.position!;
+    setState(() {
+      _lat = pos.latitude;
+      _lon = pos.longitude;
+      _label =
+          'Lokasi Saya (${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)})';
+      _searchResults = const [];
+    });
+    await _loadWeather(forceRefresh: true);
   }
 
   Future<void> _searchCity() async {
@@ -163,8 +152,10 @@ class _WeatherScreenState extends State<WeatherScreen> {
         ),
         actions: [
           GlassIconButton(
-            icon: Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
-            onPressed: _useCurrentLocation,
+            icon: _locatingGps
+                ? const CupertinoActivityIndicator(radius: 9)
+                : Icon(CupertinoIcons.location_fill, color: palette.textPrimary),
+            onPressed: _locatingGps ? null : _useCurrentLocation,
           ),
           GlassIconButton(
             icon: Icon(CupertinoIcons.refresh, color: palette.textPrimary),
